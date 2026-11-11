@@ -1,0 +1,19 @@
+{
+  "provider": null,
+  "model": null,
+  "endpoint": null,
+  "checked_at": null,
+  "evidence": null,
+  "verified": false,
+  "flexible_size": false,
+  "sizes": [],
+  "max_edge": null,
+  "max_width": null,
+  "max_height": null,
+  "max_pixels": null,
+  "min_pixels": null,
+  "size_multiple": null,
+  "max_aspect_ratio": null,
+  "supports_explicit_size": null,
+  "notes": "由Agent从当前模型与工具的有效约束填入，不把此模板当作已验证能力。尺寸数组使用[宽,高]。"
+}

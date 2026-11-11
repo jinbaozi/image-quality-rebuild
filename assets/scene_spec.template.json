@@ -1,0 +1,30 @@
+{
+  "status": "not_analyzed",
+  "source": null,
+  "observed": {
+    "subject": null,
+    "face_or_geometry": null,
+    "pose_contact_occlusion": null,
+    "wardrobe_surface": null,
+    "objects": null,
+    "visible_colors": null,
+    "lighting_appearance": null,
+    "composition": null
+  },
+  "inferred": {
+    "materials": [],
+    "lens_look": null
+  },
+  "requested": {
+    "target_style": null,
+    "explicit_age": null,
+    "allowed_edits": [],
+    "locked_attributes": [],
+    "aspect_ratio": null,
+    "resolution_policy": "max_native_supported",
+    "prefer_native_4k": true
+  },
+  "reference_order": [],
+  "positive_prompt_zh": null,
+  "negative_constraints_zh": null
+}

@@ -1,0 +1,14 @@
+interface:
+  display_name: 图片质量提升与参考重建
+  short_description: 通过线稿、色彩参考与中文提示词进行保真重建，优先最大原生尺寸
+  default_prompt: 使用 $image-quality-rebuild 处理这张图片，保持身份、比例、姿态与配色，优先采用最大原生尺寸，并区分原生图与
+    4K 放大版。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

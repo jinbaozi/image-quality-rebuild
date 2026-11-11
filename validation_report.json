@@ -1,0 +1,56 @@
+{
+  "skill": "image-quality-rebuild",
+  "version": "1.1.0",
+  "date": "2026-11-05",
+  "python": "3.13.5",
+  "pillow": "12.3.0",
+  "unit_tests": {
+    "run": 31,
+    "failures": 0,
+    "errors": 0,
+    "passed": true,
+    "elapsed_seconds": 8.601
+  },
+  "structure": {
+    "frontmatter_checked": true,
+    "relative_links_checked": true,
+    "json_checked": true,
+    "python_syntax_checked": true,
+    "skill_md_lines": 116,
+    "official_skills_ref_validator_run": false
+  },
+  "source_case_diagnostics": {
+    "source_size": [
+      864,
+      1536
+    ],
+    "existing_lineart_size": [
+      1024,
+      1536
+    ],
+    "existing_color_reference_size": [
+      864,
+      1536
+    ],
+    "user_images_in_package": false,
+    "existing_lineart_aspect_error": 0.18518518518518512,
+    "mismatched_lineart_rejected": true,
+    "rejection_reason": "Aspect mismatch (18.519%); regenerate, do not stretch/crop.",
+    "new_blur_verified_against_declared_filter": true,
+    "new_blur_sigma_px": 9,
+    "new_blur_size": [
+      864,
+      1536
+    ],
+    "new_ai_generation_performed": false,
+    "new_native_4k_generation_performed": false
+  },
+  "validation_scope": {
+    "script_execution": true,
+    "synthetic_resolution_capabilities": true,
+    "live_provider_capability_check": false,
+    "visual_generation_evaluation": false,
+    "user_device_access": false,
+    "external_image_upload": false
+  }
+}

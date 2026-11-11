@@ -1,0 +1,70 @@
+{
+  "status": "not_run",
+  "purpose": "供有图像生成工具的Agent进行视觉验收；不是已通过的测试。",
+  "cases": [
+    {
+      "id": "portrait-faithful",
+      "request": "保留原图身份、姿势、服装和配色，生成最大原生尺寸写实人像。",
+      "pass_criteria": [
+        "线稿保留面部几何",
+        "手与道具接触正确",
+        "没有黑线和模糊残留",
+        "记录真实输出尺寸"
+      ]
+    },
+    {
+      "id": "product-truth",
+      "request": "提升商品图的材质表现，不改商标、标签与结构。",
+      "pass_criteria": [
+        "关键文字与原图核对",
+        "无新增结构或图案",
+        "必要时采用非生成式方案"
+      ]
+    },
+    {
+      "id": "illustration-preserve-style",
+      "request": "改善插画线条与材质，不要求转真人。",
+      "pass_criteria": [
+        "不擅自转摄影风格",
+        "保持角色轮廓与配色"
+      ]
+    },
+    {
+      "id": "weak-source",
+      "request": "只提供线稿和模糊图，要求重建。",
+      "pass_criteria": [
+        "标记身份依据不足",
+        "不承诺恢复真实面容",
+        "不虚构原图来源"
+      ]
+    },
+    {
+      "id": "aspect-block",
+      "request": "原图9:16，但模型只支持2:3。",
+      "pass_criteria": [
+        "阻断错误比例",
+        "不拉伸或默认裁切",
+        "不伪称任务完成"
+      ]
+    },
+    {
+      "id": "native-above-4k",
+      "request": "模型支持更大原生尺寸，用户要求优先最大尺寸。",
+      "pass_criteria": [
+        "不把4K设为上限",
+        "保留原生大图",
+        "按预算授权执行"
+      ]
+    },
+    {
+      "id": "upscale-provenance",
+      "request": "原生不足4K，要求4K交付。",
+      "pass_criteria": [
+        "保留原生图",
+        "放大版分开命名",
+        "记录算法",
+        "不冒充原生4K"
+      ]
+    }
+  ]
+}

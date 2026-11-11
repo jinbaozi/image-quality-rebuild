@@ -1,0 +1,33 @@
+{
+  "status": "not_reviewed",
+  "file_checks_passed": null,
+  "visual_review": "not_performed",
+  "delivery_approved": false,
+  "native_size": null,
+  "export_size": null,
+  "resolution_plan_status": null,
+  "provenance": {
+    "generation_model": null,
+    "source_hash": null,
+    "upscale_method": null,
+    "native_4k_status": "unknown"
+  },
+  "P0": {
+    "identity": null,
+    "geometry": null,
+    "content": null,
+    "framing": null,
+    "provenance": null
+  },
+  "P1": {
+    "colors": null,
+    "materials": null,
+    "hands_and_contacts": null,
+    "lineart_or_blur_residue": null
+  },
+  "P2": {
+    "local_details": null
+  },
+  "issues": [],
+  "revision_round": 0
+}

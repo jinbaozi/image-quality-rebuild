@@ -1,0 +1,68 @@
+{
+  "skill": "image-quality-rebuild",
+  "version": "1.1.0",
+  "mode": "faithful",
+  "scope": "static_images_only",
+  "reference_roles": {
+    "O": "identity_and_facts",
+    "L": "geometry",
+    "C": "low_frequency_color",
+    "P": "semantics_and_materials"
+  },
+  "resolution": {
+    "policy": "max_native_supported",
+    "lock_reference_aspect_ratio": true,
+    "aspect_tolerance": 0.005,
+    "fixed_width": null,
+    "fixed_height": null,
+    "prefer_native_4k": true,
+    "cap_at_4k": false,
+    "if_native_below_4k": "keep_native_and_offer_labeled_upscale_within_authorization",
+    "optional_4k_long_edge_px": 3840,
+    "allow_crop": false,
+    "allow_stretch": false,
+    "allow_padding": false
+  },
+  "blur": {
+    "implementation": "Pillow.ImageFilter.GaussianBlur",
+    "sigma_px": 9.0,
+    "radius_mode": "absolute",
+    "reference_long_edge_px": 1536,
+    "processing_space": "source_native_pixels",
+    "additional_color_edits": false
+  },
+  "lineart": {
+    "binary_colors": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        255,
+        255,
+        255
+      ]
+    ],
+    "threshold": 200,
+    "preserve_raw": true
+  },
+  "generation": {
+    "candidates": 1,
+    "max_revision_rounds": 2,
+    "use_actual_tool_schema": true,
+    "respect_existing_budget": true
+  },
+  "output": {
+    "native_png": true,
+    "preview_jpeg_quality": 95,
+    "save_intermediates": true,
+    "strip_exif": true,
+    "record_provenance": true
+  },
+  "privacy": {
+    "operate_user_devices": false,
+    "upload_without_authorization": false,
+    "include_user_photos_in_skill_package": false
+  }
+}
