@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic reference tools. No network, API calls, or AI generation.
 
-Subcommands: inspect, blur, binarize, plan, check, export, upscale.
+Use denoise for a finished image, blur only for a color reference.
 Outputs are never overwritten. See README.md for examples.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageCms, ImageColor, ImageFilter, ImageOps
 from PIL import __version__ as PILLOW_VERSION
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
 SRGB_BYTES = SRGB.tobytes()
 
@@ -56,31 +56,51 @@ def write_json(path: Path, data: Any) -> None:
         stream.write("\n")
 
 
-def save_png(path: Path, image: Image.Image) -> None:
+def require_png(path: Path) -> None:
     if path.suffix.lower() != ".png":
         raise ValueError("Lossless output must have a .png extension.")
+
+
+def save_png(path: Path, image: Image.Image, compress_level: int = 1) -> None:
+    require_png(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as stream:
-        image.save(stream, format="PNG", icc_profile=SRGB_BYTES)
+        image.save(stream, format="PNG", compress_level=compress_level, icc_profile=SRGB_BYTES)
 
 
-def inspect_image(path: Path) -> dict[str, Any]:
+def save_result(output: Path, image: Image.Image, source: dict[str, Any],
+                operation: str, compress_level: int = 1, **details: Any) -> dict[str, Any]:
+    save_png(output, image, compress_level)
+    record = {
+        "operation": operation, "tool_version": VERSION, "created_at": timestamp(),
+        "source": source, "output_size": list(image.size), "output_sha256": sha256(output),
+        "png_compress_level": compress_level,
+        **details,
+    }
+    write_json(sidecar(output), record)
+    return record
+
+
+def inspect_image(path: Path, matte: str | None = None) -> dict[str, Any]:
+    """Read the encoded file. Legacy --matte has no effect on inspection."""
     with Image.open(path) as image:
         image.load()
-        oriented = ImageOps.exif_transpose(image)
+        orientation = image.getexif().get(274, 1)
         return {
             "file": path.name, "sha256": sha256(path),
-            "encoded_size": list(image.size), "oriented_size": list(oriented.size),
+            "encoded_size": list(image.size),
+            "oriented_size": list(image.size[::-1] if orientation in (5, 6, 7, 8) else image.size),
             "mode": image.mode, "format": image.format,
             "frames": getattr(image, "n_frames", 1),
             "has_icc": bool(image.info.get("icc_profile")),
-            "exif_orientation": image.getexif().get(274, 1),
-            "has_alpha_channel": "A" in image.getbands() or "transparency" in image.info,
+            "exif_orientation": orientation,
+            "has_alpha_channel": image.mode in {"LA", "RGBA", "PA"} or "transparency" in image.info,
             "bytes": path.stat().st_size,
         }
 
 
-def load_rgb(path: Path, matte: str | None = None) -> tuple[Image.Image, dict[str, Any]]:
+def load_rgb(path: Path, matte: str | None = None, *,
+             hash_source: bool = True) -> tuple[Image.Image, dict[str, Any]]:
     """Normalize orientation and color; never overwrite the source."""
     with Image.open(path) as raw:
         if getattr(raw, "n_frames", 1) != 1:
@@ -91,14 +111,16 @@ def load_rgb(path: Path, matte: str | None = None) -> tuple[Image.Image, dict[st
         encoded_size = raw.size
         orientation = raw.getexif().get(274, 1)
         icc = raw.info.get("icc_profile")
-        im = ImageOps.exif_transpose(raw).copy()
+        im = ImageOps.exif_transpose(raw)
 
     alpha = None
-    if "A" in im.getbands() or "transparency" in im.info:
+    if im.mode in {"LA", "RGBA"} or "transparency" in im.info:
         rgba = im.convert("RGBA")
         alpha = rgba.getchannel("A")
         im = rgba.convert("RGB")
-        if alpha.getextrema()[0] < 255 and matte is None:
+        if alpha.getextrema()[0] == 255:
+            alpha = None
+        elif matte is None:
             raise ValueError("Transparent input requires an explicit --matte, e.g. '#ffffff'.")
     elif im.mode in {"1", "P"}:
         im = im.convert("RGB")
@@ -113,21 +135,57 @@ def load_rgb(path: Path, matte: str | None = None) -> tuple[Image.Image, dict[st
     else:
         if im.mode in {"CMYK", "LAB"}:
             raise ValueError(f"{im.mode} without ICC is ambiguous; supply a color-managed RGB source.")
-        im = im.convert("RGB")
+        if im.mode != "RGB":
+            im = im.convert("RGB")
         color_action = "assumed_srgb_no_icc"
 
-    if alpha is not None and alpha.getextrema()[0] < 255:
+    if alpha is not None:
         background = Image.new("RGB", im.size, ImageColor.getrgb(matte))
         im = Image.composite(im, background, alpha)
 
     # Strip EXIF and other private metadata; embed only a fresh sRGB profile on export.
     im.info.clear()
     return im, {
-        "file": path.name, "source_sha256": sha256(path),
+        "file": path.name, "source_sha256": sha256(path) if hash_source else None,
         "encoded_size": list(encoded_size), "normalized_size": list(im.size),
         "orientation_before": orientation, "color_action": color_action,
         "matte": matte, "pillow_version": PILLOW_VERSION,
     }
+
+
+def transform_input(source: Path, output: Path, matte: str | None,
+                    source_copy: Path | None = None) -> tuple[Image.Image, dict[str, Any]]:
+    outputs = [output, source_copy] if source_copy else [output]
+    ensure_new([*outputs, sidecar(output)])
+    for path in outputs:
+        require_png(path)
+    return load_rgb(source, matte)
+
+
+def validate_tolerance(tolerance: float) -> None:
+    if not math.isfinite(tolerance) or not 0 <= tolerance <= 0.05:
+        raise ValueError("Aspect tolerance must be between 0 and 0.05.")
+
+
+def is_lineart(image: Image.Image) -> bool:
+    colors = image.getcolors(2)
+    return colors is not None and {c for _, c in colors} == {(0, 0, 0), (255, 255, 255)}
+
+
+def denoise_image(source: Path, output: Path, strength: float = 1.0,
+                  sharpen: float = 0.3, matte: str | None = None,
+                  dark_speckles: bool = False) -> dict[str, Any]:
+    # Keep NumPy startup out of the other commands.
+    if not __package__:
+        from denoise import denoise_rgb
+    else:
+        from .denoise import denoise_rgb
+
+    image, meta = transform_input(source, output, matte)
+    result, report = denoise_rgb(image, strength, sharpen, dark_speckles)
+    return save_result(output, result, meta, "adaptive_denoise", **report,
+                       resize_performed=False, native_generation=False,
+                       visual_review="not_performed", delivery_approved=False)
 
 
 def aspect_error(actual: tuple[int, int], reference: tuple[int, int]) -> float:
@@ -150,55 +208,36 @@ def effective_sigma(size: tuple[int, int], sigma: float,
 def blur_image(source: Path, output: Path, sigma: float = 9.0,
                mode: str = "absolute", reference_long_edge: int = 1536,
                source_copy: Path | None = None, matte: str | None = None) -> dict[str, Any]:
-    outputs = [output, sidecar(output)] + ([source_copy] if source_copy else [])
-    ensure_new(outputs)
-    if any(p.suffix.lower() != ".png" for p in [output] + ([source_copy] if source_copy else [])):
-        raise ValueError("Blur and normalized source must be PNG.")
-    im, meta = load_rgb(source, matte)
+    im, meta = transform_input(source, output, matte, source_copy)
     sigma_used = effective_sigma(im.size, sigma, mode, reference_long_edge)
     result = im.filter(ImageFilter.GaussianBlur(radius=sigma_used))
-    record = {
-        "operation": "gaussian_blur", "tool_version": VERSION, "created_at": timestamp(),
-        "source": meta, "sigma_base_px": sigma, "radius_mode": mode,
-        "reference_long_edge_px": reference_long_edge, "sigma_effective_px": sigma_used,
-        "output_size": list(result.size), "color_edits": False, "resize_performed": False,
-        "implementation": "Pillow.ImageFilter.GaussianBlur",
-    }
     if source_copy:
         save_png(source_copy, im)
-    save_png(output, result)
-    record["output_sha256"] = sha256(output)
-    write_json(sidecar(output), record)
-    return record
+    return save_result(output, result, meta, "gaussian_blur", compress_level=4,
+                       sigma_base_px=sigma, radius_mode=mode,
+                       reference_long_edge_px=reference_long_edge,
+                       sigma_effective_px=sigma_used, color_edits=False,
+                       resize_performed=False, implementation="Pillow.ImageFilter.GaussianBlur")
 
 
 def binarize(source: Path, reference: Path, output: Path,
              threshold: int = 200, tolerance: float = 0.005,
              matte: str | None = None) -> dict[str, Any]:
-    ensure_new([output, sidecar(output)])
-    if not math.isfinite(tolerance) or not 0 <= tolerance <= 0.05:
-        raise ValueError("Aspect tolerance must be between 0 and 0.05.")
+    validate_tolerance(tolerance)
     if not 1 <= threshold <= 254:
         raise ValueError("threshold must be between 1 and 254.")
-    im, meta = load_rgb(source, matte)
-    ref, _ = load_rgb(reference, matte)
-    error = aspect_error(im.size, ref.size)
+    im, meta = transform_input(source, output, matte)
+    ref_size = load_rgb(reference, matte, hash_source=False)[0].size
+    error = aspect_error(im.size, ref_size)
     if error > tolerance:
         raise ValueError(f"Aspect mismatch ({error:.3%}); regenerate, do not stretch/crop.")
     result = im.convert("L").point(lambda value: 0 if value < threshold else 255).convert("RGB")
-    colors = result.getcolors(3)
-    if colors is None or {color for _, color in colors} != {(0, 0, 0), (255, 255, 255)}:
+    if not is_lineart(result):
         raise ValueError("Binary image is blank or not strictly black and white.")
-    record = {
-        "operation": "binarize_existing_lineart", "created_at": timestamp(),
-        "source": meta, "reference_size": list(ref.size), "output_size": list(result.size),
-        "threshold": threshold, "aspect_error": error, "resize_performed": False,
-        "note": "This does not generate lineart or verify semantic geometry.",
-    }
-    save_png(output, result)
-    record["output_sha256"] = sha256(output)
-    write_json(sidecar(output), record)
-    return record
+    return save_result(output, result, meta, "binarize_existing_lineart", compress_level=4,
+                       reference_size=list(ref_size), threshold=threshold, aspect_error=error,
+                       resize_performed=False,
+                       note="This does not generate lineart or verify semantic geometry.")
 
 
 def positive_int(value: Any, name: str) -> int:
@@ -216,15 +255,13 @@ def plan_dimensions(size: tuple[int, int], caps: dict[str, Any],
     """
     positive_int(size[0], "source_width")
     positive_int(size[1], "source_height")
-    if not math.isfinite(tolerance) or not 0 <= tolerance <= 0.05:
-        raise ValueError("Aspect tolerance must be between 0 and 0.05.")
-    if caps.get("verified") is not True or not all(caps.get(k) for k in
-            ("provider", "model", "endpoint", "checked_at", "evidence")):
+    validate_tolerance(tolerance)
+    evidence = {k: caps.get(k) for k in ("provider", "model", "endpoint", "checked_at", "evidence")}
+    if caps.get("verified") is not True or not all(evidence.values()):
         raise ValueError("Capabilities are not verified; fill provenance and effective tool limits.")
     base = {
         "policy": "max_native_supported", "target_aspect_dimensions": list(size),
-        "capability_evidence": {k: caps.get(k) for k in
-            ("provider", "model", "endpoint", "checked_at", "evidence")},
+        "capability_evidence": evidence,
         "generated": False, "actual_native_size": None, "cap_at_4k": False,
     }
     if caps.get("supports_explicit_size") is not True:
@@ -234,18 +271,13 @@ def plan_dimensions(size: tuple[int, int], caps: dict[str, Any],
     for key in ("size_multiple", "max_edge", "max_width", "max_height", "max_pixels", "min_pixels"):
         if caps.get(key) is not None:
             positive_int(caps[key], key)
-    step = positive_int(caps.get("size_multiple") or 1, "size_multiple")
+    step = caps.get("size_multiple") or 1
     max_edge = caps.get("max_edge")
     max_width = caps.get("max_width") or max_edge
     max_height = caps.get("max_height") or max_edge
     max_pixels = caps.get("max_pixels")
     min_pixels = caps.get("min_pixels") or 1
     max_aspect = caps.get("max_aspect_ratio")
-    for name, value in (("max_edge", max_edge), ("max_width", max_width),
-                        ("max_height", max_height), ("max_pixels", max_pixels),
-                        ("min_pixels", min_pixels)):
-        if value is not None:
-            positive_int(value, name)
     if max_aspect is not None and (not math.isfinite(max_aspect) or max_aspect < 1):
         raise ValueError("max_aspect_ratio must be finite and >= 1.")
 
@@ -310,34 +342,32 @@ def check_files(source: Path, lineart: Path, blur: Path, sigma: float = 9.0,
                 mode: str = "absolute", reference_long_edge: int = 1536,
                 tolerance: float = 0.005, final: Path | None = None,
                 matte: str | None = None) -> dict[str, Any]:
-    if not math.isfinite(tolerance) or not 0 <= tolerance <= 0.05:
-        raise ValueError("Aspect tolerance must be between 0 and 0.05.")
-    src, _ = load_rgb(source, matte)
-    line, _ = load_rgb(lineart, matte)
-    col, _ = load_rgb(blur, matte)
-    colors = line.getcolors(3)
+    validate_tolerance(tolerance)
+    src, _ = load_rgb(source, matte, hash_source=False)
+    line, _ = load_rgb(lineart, matte, hash_source=False)
+    line_size = line.size
     checks = {
-        "lineart_aspect_matches": aspect_error(line.size, src.size) <= tolerance,
-        "lineart_strict_black_white": colors is not None and
-            {c for _, c in colors} == {(0, 0, 0), (255, 255, 255)},
-        "blur_has_source_dimensions": col.size == src.size,
+        "lineart_aspect_matches": aspect_error(line_size, src.size) <= tolerance,
+        "lineart_strict_black_white": is_lineart(line),
     }
+    del line
+    col, _ = load_rgb(blur, matte, hash_source=False)
+    checks["blur_has_source_dimensions"] = col.size == src.size
     used = effective_sigma(src.size, sigma, mode, reference_long_edge)
-    if col.size == src.size:
+    max_error = None
+    if checks["blur_has_source_dimensions"]:
         expected = src.filter(ImageFilter.GaussianBlur(used))
         max_error = max(hi for lo, hi in ImageChops.difference(expected, col).getextrema())
-        checks["blur_matches_declared_algorithm"] = max_error == 0
-    else:
-        max_error = None
-        checks["blur_matches_declared_algorithm"] = False
+        del expected
+    checks["blur_matches_declared_algorithm"] = max_error == 0
     final_size = None
     if final:
-        result, _ = load_rgb(final, matte)
+        result, _ = load_rgb(final, matte, hash_source=False)
         final_size = list(result.size)
         checks["final_aspect_matches"] = aspect_error(result.size, src.size) <= tolerance
     return {
         "status": "file_checks_passed" if all(checks.values()) else "file_checks_failed",
-        "checks": checks, "source_size": list(src.size), "lineart_size": list(line.size),
+        "checks": checks, "source_size": list(src.size), "lineart_size": list(line_size),
         "blur_size": list(col.size), "final_size": final_size,
         "sigma_effective_px": used, "blur_max_channel_error": max_error,
         "visual_review": "not_performed", "delivery_approved": False,
@@ -370,8 +400,7 @@ def export_files(source: Path, outdir: Path, name: str,
 
 def upscale(source: Path, output: Path, long_edge: int,
             matte: str | None = None) -> dict[str, Any]:
-    ensure_new([output, sidecar(output)])
-    im, meta = load_rgb(source, matte)
+    im, meta = transform_input(source, output, matte)
     positive_int(long_edge, "long_edge")
     if long_edge <= max(im.size):
         raise ValueError("Source already meets/exceeds target; keep native, do not downsample here.")
@@ -380,103 +409,104 @@ def upscale(source: Path, output: Path, long_edge: int,
     if target[0] * target[1] > 100_000_000:
         raise ValueError("Output exceeds the 100MP safety bound of this utility.")
     result = im.resize(target, Image.Resampling.LANCZOS)
-    record = {
-        "operation": "upscale_lanczos", "source": meta, "source_size": list(im.size),
-        "output_size": list(target), "method": "Pillow.Image.Resampling.LANCZOS",
-        "native_generation": False, "generative_super_resolution": False,
-        "new_true_detail_claimed": False, "created_at": timestamp(),
-    }
-    save_png(output, result)
-    record["output_sha256"] = sha256(output)
-    write_json(sidecar(output), record)
-    return record
+    return save_result(output, result, meta, "upscale_lanczos", source_size=list(im.size),
+                       method="Pillow.Image.Resampling.LANCZOS", native_generation=False,
+                       generative_super_resolution=False, new_true_detail_claimed=False)
+
+
+def plan_source(source: Path, capabilities: Path, aspect: str | None,
+                tolerance: float) -> dict[str, Any]:
+    actual = tuple(inspect_image(source)["oriented_size"])
+    target = actual
+    if aspect:
+        parts = aspect.split(":")
+        if len(parts) != 2 or not all(x.isdigit() and int(x) > 0 for x in parts):
+            raise ValueError("--aspect must be positive width:height, e.g. 9:16.")
+        target = tuple(map(int, parts))
+    caps = json.loads(capabilities.read_text(encoding="utf-8"))
+    result = plan_dimensions(target, caps, tolerance)
+    return {**result, "source_size": list(actual), "explicit_aspect_override": aspect}
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(required=True)
 
-    def add_input(p):
-        p.add_argument("--input", type=Path, required=True)
-        p.add_argument("--matte", default=None)
+    def command(name, handler, help_text):
+        p = sub.add_parser(name, help=help_text)
+        p.set_defaults(handler=handler)
+        return p
 
-    def add_blur_params(p):
+    def transform(name, handler, help_text):
+        p = command(name, handler, help_text)
+        p.add_argument("--input", dest="source", type=Path, required=True)
+        p.add_argument("--output", type=Path, required=True)
+        p.add_argument("--matte")
+        return p
+
+    def blur_params(p):
         p.add_argument("--sigma", type=float, default=9.0)
-        p.add_argument("--radius-mode", choices=["absolute", "relative"], default="absolute")
+        p.add_argument("--radius-mode", dest="mode", choices=["absolute", "relative"], default="absolute")
         p.add_argument("--reference-long-edge", type=int, default=1536)
 
-    p = sub.add_parser("inspect"); add_input(p)
+    def aspect_param(p):
+        p.add_argument("--aspect-tolerance", dest="tolerance", type=float, default=0.005)
+
+    p = command("inspect", inspect_image, "Inspect a source image.")
+    p.add_argument("--input", dest="path", type=Path, required=True)
+    p.add_argument("--matte", help=argparse.SUPPRESS)
     p.add_argument("--report", type=Path)
-    p = sub.add_parser("blur"); add_input(p); add_blur_params(p)
-    p.add_argument("--output", type=Path, required=True)
+    p = transform("denoise", denoise_image, "Reduce grain on a finished image without resizing.")
+    p.add_argument("--strength", type=float, default=1.0, help="Noise scale 0–2. Zero bypasses all filtering.")
+    p.add_argument("--sharpen", type=float, default=0.3, help="Edge contrast 0–1, luma only.")
+    p.add_argument("--dark-speckles", action="store_true",
+                   help="Suppress isolated color spots on dark backgrounds. Avoid colored point lights.")
+    p = transform("blur", blur_image, "Make a low-frequency color reference.")
+    blur_params(p)
     p.add_argument("--source-copy", type=Path)
-    p = sub.add_parser("binarize"); add_input(p)
+    p = transform("binarize", binarize, "Threshold existing line art.")
+    aspect_param(p)
     p.add_argument("--reference", type=Path, required=True)
-    p.add_argument("--output", type=Path, required=True)
     p.add_argument("--threshold", type=int, default=200)
-    p.add_argument("--aspect-tolerance", type=float, default=0.005)
-    p = sub.add_parser("plan")
+    p = command("plan", plan_source, "Plan native dimensions.")
+    aspect_param(p)
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--capabilities", type=Path, required=True)
     p.add_argument("--report", type=Path)
-    p.add_argument("--aspect", help="Explicit task ratio, e.g. 9:16; recorded as an override.")
-    p.add_argument("--aspect-tolerance", type=float, default=0.005)
-    p = sub.add_parser("check"); add_blur_params(p)
+    p.add_argument("--aspect", help="Explicit task ratio, e.g. 9:16. Recorded as an override.")
+    p = command("check", check_files, "Check reference files.")
+    blur_params(p)
+    aspect_param(p)
     for key in ("source", "lineart", "blur"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--final", type=Path)
     p.add_argument("--report", type=Path)
-    p.add_argument("--aspect-tolerance", type=float, default=0.005)
-    p.add_argument("--matte", default=None)
-    p = sub.add_parser("export"); add_input(p)
+    p.add_argument("--matte")
+    p = command("export", export_files, "Export PNG and JPEG at original dimensions.")
+    p.add_argument("--input", dest="source", type=Path, required=True)
     p.add_argument("--outdir", type=Path, required=True)
+    p.add_argument("--matte")
     p.add_argument("--name", default="final_native")
-    p = sub.add_parser("upscale"); add_input(p)
-    p.add_argument("--output", type=Path, required=True)
+    p = transform("upscale", upscale, "Enlarge with Lanczos interpolation.")
     p.add_argument("--long-edge", type=int, default=3840)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    args = vars(build_parser().parse_args(argv))
+    handler = args.pop("handler")
+    report = args.pop("report", None)
     try:
-        if getattr(args, "report", None):
-            ensure_new([args.report])
-        if args.command == "inspect":
-            result = inspect_image(args.input)
-        elif args.command == "blur":
-            result = blur_image(args.input, args.output, args.sigma, args.radius_mode,
-                                args.reference_long_edge, args.source_copy, args.matte)
-        elif args.command == "binarize":
-            result = binarize(args.input, args.reference, args.output, args.threshold,
-                              args.aspect_tolerance, args.matte)
-        elif args.command == "plan":
-            actual = tuple(inspect_image(args.source)["oriented_size"])
-            target = actual
-            if args.aspect:
-                parts = args.aspect.split(":")
-                if len(parts) != 2 or not all(x.isdigit() and int(x) > 0 for x in parts):
-                    raise ValueError("--aspect must be positive width:height, e.g. 9:16.")
-                target = tuple(map(int, parts))
-            caps = json.loads(args.capabilities.read_text(encoding="utf-8"))
-            result = plan_dimensions(target, caps, args.aspect_tolerance)
-            result["source_size"] = list(actual)
-            result["explicit_aspect_override"] = args.aspect
-        elif args.command == "check":
-            result = check_files(args.source, args.lineart, args.blur, args.sigma,
-                                 args.radius_mode, args.reference_long_edge,
-                                 args.aspect_tolerance, args.final, args.matte)
-        elif args.command == "export":
-            result = export_files(args.input, args.outdir, args.name, args.matte)
-        else:
-            result = upscale(args.input, args.output, args.long_edge, args.matte)
-        if getattr(args, "report", None):
-            write_json(args.report, result)
+        if report:
+            ensure_new([report])
+        result = handler(**args)
+        if report:
+            write_json(report, result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 2 if result.get("status") in {
             "file_checks_failed", "blocked_aspect_ratio", "unknown_maximum"
         } else 0
-    except (OSError, ValueError, TypeError, Image.DecompressionBombError) as exc:
+    except (OSError, ValueError, TypeError, ImportError, Image.DecompressionBombError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
 

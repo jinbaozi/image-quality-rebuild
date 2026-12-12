@@ -1,56 +1,82 @@
 {
   "skill": "image-quality-rebuild",
-  "version": "1.1.0",
-  "date": "2026-11-05",
-  "python": "3.13.5",
-  "pillow": "12.3.0",
+  "version": "1.2.0",
+  "date": "2026-12-12",
+  "python": "3.12.16",
+  "pillow": "13.0.0",
+  "numpy": "2.3.5",
   "unit_tests": {
-    "run": 31,
+    "run": 50,
     "failures": 0,
     "errors": 0,
     "passed": true,
-    "elapsed_seconds": 8.601
+    "elapsed_seconds": 0.692
   },
   "structure": {
     "frontmatter_checked": true,
     "relative_links_checked": true,
     "json_checked": true,
     "python_syntax_checked": true,
-    "skill_md_lines": 116,
+    "skill_md_lines": 65,
     "official_skills_ref_validator_run": false
   },
-  "source_case_diagnostics": {
-    "source_size": [
-      864,
-      1536
+  "benchmark": {
+    "command": "python -m tests.benchmark --repeat 3",
+    "synthetic": [
+      {
+        "size": [
+          1024,
+          1536
+        ],
+        "skipped": null,
+        "median_cli_ms": 393,
+        "flat_hf_drop_pct": 80.27,
+        "edge_gradient_pct": 101.99,
+        "psnr_in_db": 32.56,
+        "psnr_out_db": 38.94
+      },
+      {
+        "size": [
+          3840,
+          2160
+        ],
+        "skipped": null,
+        "median_cli_ms": 1428,
+        "flat_hf_drop_pct": 81.29,
+        "edge_gradient_pct": 101.98,
+        "psnr_in_db": 32.56,
+        "psnr_out_db": 38.97
+      }
     ],
-    "existing_lineart_size": [
-      1024,
-      1536
-    ],
-    "existing_color_reference_size": [
-      864,
-      1536
-    ],
-    "user_images_in_package": false,
-    "existing_lineart_aspect_error": 0.18518518518518512,
-    "mismatched_lineart_rejected": true,
-    "rejection_reason": "Aspect mismatch (18.519%); regenerate, do not stretch/crop.",
-    "new_blur_verified_against_declared_filter": true,
-    "new_blur_sigma_px": 9,
-    "new_blur_size": [
-      864,
-      1536
-    ],
-    "new_ai_generation_performed": false,
-    "new_native_4k_generation_performed": false
+    "prior_images": {
+      "count": 14,
+      "groups": 5,
+      "low_noise_skips": 4,
+      "median_cli_ms": 375.5,
+      "processed_median_flat_hf_drop_pct": 62.78,
+      "clean_ground_truth": false
+    },
+    "paired_cli_median_ms": {
+      "baseline": "19b9045",
+      "runs_each": 5,
+      "export": [
+        784,
+        249
+      ],
+      "blur": [
+        454,
+        283
+      ],
+      "equal_decoded_pixels": true
+    }
   },
   "validation_scope": {
     "script_execution": true,
     "synthetic_resolution_capabilities": true,
     "live_provider_capability_check": false,
-    "visual_generation_evaluation": false,
+    "new_ai_generation_performed": false,
     "user_device_access": false,
-    "external_image_upload": false
+    "external_image_upload_to_provider": false,
+    "user_images_in_package": false
   }
 }

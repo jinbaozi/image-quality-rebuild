@@ -3,6 +3,13 @@
   "file_checks_passed": null,
   "visual_review": "not_performed",
   "delivery_approved": false,
+  "denoise": {
+    "record": null,
+    "skipped": null,
+    "flat_regions": null,
+    "fine_detail": null,
+    "edge_halos": null
+  },
   "native_size": null,
   "export_size": null,
   "resolution_plan_status": null,
