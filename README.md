@@ -1,136 +1,91 @@
-# 图片质量提升 Skill
+# image-quality-rebuild
 
-版本：1.1.0。技能名：`image-quality-rebuild`。
+给 GPT 等模型生成的图片去噪，保留细线和纹理。已有成图可以直接处理，无需再次生图。
+需要改变材质、补画内容或保形重绘时，可使用线稿、低频色彩参考和中文提示词约束生成。
 
-这套技能把参考图拆成结构、色彩与文字三类约束，再用原图保住身份和内容。
-默认执行四个创作阶段：线稿生成、高斯模糊、提示词反推、多参考重建；
-外围增加能力检查、最大尺寸规划与验收。
+## 处理一张图
 
-## 本版尺寸规则
-
-优先使用当前模型与调用接口支持的最大原生尺寸，不固定像素尺寸。
-保持参考图比例。4K是优先支持的输出能力，不是尺寸上限。
-原生不足4K时，原生图与4K放大版分别命名，记录处理方法。
-原图、线稿、模糊图与成图可以拥有不同像素尺寸；几何比例和取景不能因此改变。
-“size=auto”不被本技能视为最大尺寸保证。
-
-## 使用方式
-
-把整个`image-quality-rebuild`目录放入宿主支持的技能目录，
-或把`SKILL.md`及其引用文件交给可读取文件的Agent。
-本交付没有向任何账户、仓库或设备安装技能，也没有调用收费生图。
-
-可用指令：
-
-> 使用image-quality-rebuild处理附件。先从原图生成线稿，再生成高斯模糊色彩图，
-> 反推中文提示词，最后多参考重建。保持身份、姿势、比例和配色，
-> 使用模型最大原生尺寸，优先原生4K；放大版须标明来源。通过验收后交付。
-
-宿主需要图像生成/编辑工具。Python脚本只负责确定性预处理、尺寸规划与文件核验，
-不是独立的AI生图服务，也没有嵌入API密钥。
-
-## 渐进式披露
-
-`SKILL.md`是执行入口；`references/`按阶段读取；`assets/`提供结构化模板；
-`scripts/`提供本地工作区处理能力；`tests/`验证脚本行为。
-不要把全部参考文件拼成每次生图的提示词。
-
-## 脚本运行
-
-需要Python 3.10+与Pillow。依赖安装在用户授权的工作区进行。
+需要 Python 3.10+、Pillow 和 NumPy。在项目根目录运行。
 
 ```bash
 python -m pip install -r requirements.txt
-python scripts/ref_tools.py --help
+python scripts/ref_tools.py denoise --input generated.png --output runs/clean.png
+```
+
+结果是 `runs/clean.png` 和 `runs/clean.png.json`。脚本不联网，不调用模型，不覆盖原件或已有结果。
+方向按 EXIF 归一化，嵌入 sRGB 色彩配置，保留归一化后的像素尺寸。透明输入需指定合成底色，如 `--matte '#ffffff'`。
+仅处理单帧图片。请先用合适的工具将 HDR、RAW 和高位深素材转换为 8 位 sRGB。
+
+| 需要 | 参数 | 建议 |
+|---|---|---|
+| 减少颗粒并保留轮廓 | 默认 `--strength 1 --sharpen 0.3` | 先看实际像素，检查暗部和高反差边缘 |
+| 保护发丝和织纹 | `--strength 0.7 --sharpen 0` | 从原件出发，用新文件名重试 |
+| 抑制暗背景中的孤立彩点 | 加 `--dark-speckles` | 仅用于确认的噪点。星光、灯串、饰品也可能被去色 |
+| 只降噪 | `--sharpen 0` | 关闭亮度边缘增强 |
+| 核对方向和色彩处理 | `--strength 0` | 跳过两种滤镜，仍会归一化、移除 EXIF 和导出 |
+
+强度范围 0–2，锐化范围 0–1。程序分开处理亮度和色度，按局部方差降低边缘处的平滑量。
+噪声很低时，记录中的 `skipped` 为 `low_noise`，不执行滤镜。极小图片或噪声集中在很小区域时也可能跳过。
+请在相同位置检查眼睫、织物、文字与背景。保留有意设计的胶片颗粒。失焦、重复图案和大色块可能需要另外处理。
+
+## 实测范围
+
+1.2.0 在 14 张 1024×1536 历史生成图上，命令耗时中位数为 0.38 秒。10 张执行滤镜，4 张跳过。
+对前 10 张，平坦区域的高频波动降幅中位数为 62.78%。该指标也受真实纹理影响。
+合成加噪实验、4K 耗时、压缩率取舍和限制见[验证报告](TEST_REPORT.md)。未测在线模型生成速度。
+
+```bash
 python -m unittest discover -s tests -v
+python -m tests.benchmark --repeat 3
+python -m tests.benchmark --repeat 3 path/to/image.png
 ```
 
-检查原图：
+最后一条命令可接多张图片，依输入顺序输出统计。临时结果在测试结束后清理。
+
+## 作为技能使用
+
+将完整项目交给支持该目录结构的宿主，从 [SKILL.md](SKILL.md) 开始。按需要选用下列指令。
+
+- “给附件去噪，保留发丝、针织纹理和字形，不重绘。按原尺寸交付。”
+- “按原图生成结构线稿和色彩参考，反推中文提示词，保留身份、姿势、比例和配色，完成多参考重建。”
+
+脚本只做确定性处理。生成新图或线稿需要宿主提供相应的图像工具。生成前可按场景选用[画质约束](references/prompts.zh-CN.md)。
+`assets/config.example.json` 供工作流参考，命令行不读取该文件。除 `denoise` 外，原命令仍可在仅有 Pillow 的环境中运行。
+
+## 重建命令速查
+
+以下使用统一的示例目录。仅需成图去噪时可跳过本节。
 
 ```bash
-python scripts/ref_tools.py inspect --input reference.jpg --report runs/demo/source_info.json
+python scripts/ref_tools.py inspect --input reference.jpg --report runs/demo/info.json
+python scripts/ref_tools.py blur --input reference.jpg --sigma 9 \
+  --source-copy runs/demo/source.png --output runs/demo/color_blur.png
 ```
 
-生成数值可复现的模糊图，保留归一化源图；不改变原图像素尺寸：
+`blur` 只生成色彩参考。默认在源图像素上使用 9 px 高斯模糊。跨尺寸需要相近的相对模糊程度时加
+`--radius-mode relative --reference-long-edge 1536`，实际半径等于基准半径乘输入长边再除以 1536。
+
+由生成工具提供 `lineart_raw.png` 后，核对轮廓和比例，再执行二值化与文件检查。
 
 ```bash
-python scripts/ref_tools.py blur \
-  --input reference.jpg --output runs/demo/color_blur.png \
-  --source-copy runs/demo/source.png --sigma 9
+python scripts/ref_tools.py binarize --input runs/demo/lineart_raw.png \
+  --reference runs/demo/source.png --output runs/demo/lineart_bw.png --threshold 200
+python scripts/ref_tools.py check --source runs/demo/source.png \
+  --lineart runs/demo/lineart_bw.png --blur runs/demo/color_blur.png --sigma 9
 ```
 
-线稿由图像生成工具产出，脚本只做二值化和比例检查：
+根据工具实际能力填写[能力模板](assets/capabilities.template.json)的副本，然后规划原生尺寸。
+模板默认未验证。保持原图比例，选取接口与预算允许的最大原生尺寸。4K 不封顶。
+生成完成后检查实际文件，并按需导出或插值放大。
 
 ```bash
-python scripts/ref_tools.py binarize \
-  --input runs/demo/lineart_raw.png --reference runs/demo/source.png \
-  --output runs/demo/lineart_bw.png --threshold 200
-```
-
-核对原图、线稿和模糊图：
-
-```bash
-python scripts/ref_tools.py check \
-  --source runs/demo/source.png --lineart runs/demo/lineart_bw.png \
-  --blur runs/demo/color_blur.png --sigma 9 \
-  --report runs/demo/file_checks.json
-```
-
-读取所选工具的实际能力，填写`assets/capabilities.template.json`的副本。
-模板未验证时，规划器拒绝把它当作真实能力：
-
-```bash
-python scripts/ref_tools.py plan \
-  --source runs/demo/source.png --capabilities runs/demo/capabilities.json \
-  --report runs/demo/resolution_plan.json
-```
-
-将真实生成结果导出为保留原生尺寸的PNG和JPG：
-
-```bash
-python scripts/ref_tools.py export \
-  --input runs/demo/generated.png --outdir runs/demo/delivery --name final_native
-```
-
-只有需要放大交付时，显式调用以下命令。它使用Lanczos插值，不是生成式超分，
-不增加有证据的细节，输出名称与记录会标注`upscaled_lanczos`：
-
-```bash
-python scripts/ref_tools.py upscale \
-  --input runs/demo/delivery/final_native.png \
+python scripts/ref_tools.py plan --source runs/demo/source.png \
+  --capabilities runs/demo/capabilities.json --report runs/demo/plan.json
+python scripts/ref_tools.py export --input runs/demo/generated.png \
+  --outdir runs/demo/delivery --name final_native
+python scripts/ref_tools.py upscale --input runs/demo/delivery/final_native.png \
   --output runs/demo/delivery/final_4k_upscaled_lanczos.png --long-edge 3840
 ```
 
-路径中的示例尺寸只作用于可选放大，不是全流程固定生成尺寸。
-脚本不覆盖已有文件。变更参数时使用新目录或新文件名。
-脚本是显式CLI工具，`assets/config.example.json`是Agent决策配置，不会被CLI自动读取。
-
-## 高斯模糊参数
-
-默认在原图原生像素上执行`sigma=9px`。模型输出4K不改变这个输入处理数值。
-
-需要让不同原图尺寸具有接近的相对模糊程度时，可显式使用比例模式：
-
-```bash
-python scripts/ref_tools.py blur \
-  --input reference_4k.png --output runs/demo_scaled/color_blur.png \
-  --sigma 9 --radius-mode relative --reference-long-edge 1536
-```
-
-实际sigma = 9 × 输入长边 / 1536。长边3840时为22.5px。
-22.5px不是“9px”；记录必须同时保留基准值和实际值。
-1536只是示例的模糊标定基准，不是生成尺寸限制。
-
-## 质量边界
-
-线稿和模糊图会删去信息，不能取代原图。
-多参考重建可能生成原图不存在的细节，也可能发生身份或结构漂移；
-不能把“更清晰”与“更忠实”视作同一件事。
-是否改善由并排视觉验收判断，不以“4K”、文件体积或锐度数值代替。
-严格证件、证据、医疗或商品真值记录优先使用非生成式修复。
-
-## 交付内容
-
-原生图、预览图、线稿、模糊图、中文提示词、运行参数与验收报告。
-可选增加明确标注的放大版。可复用技能包不包含用户人物照片。
-本包中的示例只说明流程，不代表已经完成新一轮生图或4K质量验证。
+放大仅适用于原始长边小于目标值的图片。请区分原生生成、降噪和 Lanczos 插值。
+参阅[工作流](references/workflow.md)、[尺寸规划](references/resolution-policy.md)和[验收标准](references/qa.md)。

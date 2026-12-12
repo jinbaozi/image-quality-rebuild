@@ -1,5 +1,6 @@
 from __future__ import annotations
-import importlib.util
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -9,10 +10,9 @@ import unittest
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+from scripts import ref_tools as rt
+
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("ref_tools", ROOT / "scripts/ref_tools.py")
-rt = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(rt)
 
 
 def fake_caps(**updates):
@@ -207,6 +207,35 @@ class ReferenceToolsTest(unittest.TestCase):
         frames[0].save(gif,save_all=True,append_images=frames[1:],duration=100,loop=0)
         with self.assertRaisesRegex(ValueError,"multiframe"):
             rt.load_rgb(gif)
+
+    def test_command_pipeline(self):
+        def run(*args):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(rt.main(list(map(str, args))), 0)
+            return json.loads(buf.getvalue())
+
+        caps, report = self.p / "caps.json", self.p / "plan.json"
+        caps.write_text(json.dumps(fake_caps()), encoding="utf-8")
+        plan = run("plan", "--source", self.source, "--capabilities", caps,
+                   "--aspect", "16:9", "--report", report)
+        self.assertEqual(plan, json.loads(report.read_text(encoding="utf-8")))
+        self.assertEqual(plan["requested_size"], [3840, 2160])
+        col, bw = self.p / "color.png", self.p / "bw.png"
+        opts = ("--sigma", 8, "--reference-long-edge", 320, "--radius-mode", "relative")
+        blur = run("blur", "--input", self.source, "--output", col, *opts)
+        self.assertEqual(blur["sigma_effective_px"], 4)
+        run("binarize", "--input", self.line, "--reference", self.source, "--output", bw)
+        run("export", "--input", self.source, "--outdir", self.p, "--name", "native")
+        final = self.p / "native.png"
+        run("check", "--source", self.source, "--lineart", bw, "--blur", col,
+            "--final", final, "--aspect-tolerance", 0, *opts)
+        self.assertEqual(run("inspect", "--input", final)["oriented_size"], [90, 160])
+        with Image.open(self.source) as src, Image.open(final) as copy:
+            self.assertEqual(copy.tobytes(), src.tobytes())
+        enlarged = run("upscale", "--input", final, "--output", self.p / "large.png",
+                       "--long-edge", 320)
+        self.assertEqual(enlarged["output_size"], [180, 320])
 
     def test_cli_help(self):
         proc=subprocess.run([sys.executable,str(ROOT/"scripts/ref_tools.py"),"--help"],
